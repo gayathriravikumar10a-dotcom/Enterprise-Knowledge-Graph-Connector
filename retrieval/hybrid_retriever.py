@@ -6,7 +6,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from vector_store.chroma_store import ChromaVectorStore
+from vector_store.factory import create_vector_store
 from knowledge_graph.neo4j_store import Neo4jStore
 
 
@@ -36,10 +36,10 @@ class HybridRetriever:
     }
 
     def __init__(self):
-        self.vector_store = ChromaVectorStore(
-            collection_name="enterprise_documents"
-        )
-        self.graph_store = Neo4jStore()
+       self.vector_store = create_vector_store(
+          collection_name="enterprise_documents"
+       )
+       self.graph_store = Neo4jStore()
 
     def extract_query_terms(self, query):
 

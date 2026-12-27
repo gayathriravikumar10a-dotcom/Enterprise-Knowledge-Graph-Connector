@@ -11,5 +11,6 @@ google-generativeai
 fastapi
 uvicorn
 streamlit
-
 python-multipart
+psycopg[binary]
+supabase==2.34.3

@@ -17,7 +17,7 @@ st.set_page_config(
     layout="wide"
 )
 
-API_URL = "http://127.0.0.1:8000"
+API_URL = "https://enterprise-knowledge-graph-connector.onrender.com"
 
 st.title("Enterprise Knowledge Graph Connector")
 st.caption(

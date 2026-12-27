@@ -1,5 +1,6 @@
 ﻿
 import spacy
+from threading import Lock
 
 
 # Entity categories supported by our knowledge graph.
@@ -13,24 +14,28 @@ ALLOWED_LABELS = {
 }
 
 
-# Default patterns from the original project.
 DEFAULT_PATTERNS = [
-    # Projects
     {"label": "PROJECT", "pattern": "Project Atlas"},
-
-    # Departments
     {"label": "DEPARTMENT", "pattern": "Artificial Intelligence"},
     {"label": "DEPARTMENT", "pattern": "Engineering"},
-
-    # Known people
     {"label": "PERSON", "pattern": "Ravi Sharma"},
     {"label": "PERSON", "pattern": "Asha"},
     {"label": "PERSON", "pattern": "Ravi"},
 ]
 
 
+# Lazy-loaded shared NLP pipeline.
+_nlp = None
+
+# Patterns registered before the pipeline is initialized.
+_pending_patterns = []
+
+# Protect initialization and pattern registration.
+_nlp_lock = Lock()
+
+
 def validate_patterns(patterns):
-    """Validate enterprise entity patterns before adding them."""
+    """Validate enterprise entity patterns."""
 
     if not isinstance(patterns, list):
         raise ValueError("Patterns must be provided as a list.")
@@ -53,11 +58,11 @@ def validate_patterns(patterns):
 
 
 def create_nlp_pipeline(extra_patterns=None):
-    """Create the spaCy NLP pipeline with enterprise patterns."""
+    """Create the spaCy NLP pipeline."""
 
-    nlp = spacy.load("en_core_web_sm")
+    pipeline = spacy.load("en_core_web_sm")
 
-    ruler = nlp.add_pipe("entity_ruler", before="ner")
+    ruler = pipeline.add_pipe("entity_ruler", before="ner")
 
     patterns = list(DEFAULT_PATTERNS)
 
@@ -67,25 +72,45 @@ def create_nlp_pipeline(extra_patterns=None):
 
     ruler.add_patterns(patterns)
 
-    return nlp
+    return pipeline
 
 
-# Shared NLP pipeline used by other project modules.
-nlp = create_nlp_pipeline()
+def get_nlp_pipeline():
+    """Load spaCy only when entity extraction is required."""
 
+    global _nlp
+
+    if _nlp is None:
+        with _nlp_lock:
+            if _nlp is None:
+                _nlp = create_nlp_pipeline(
+                    extra_patterns=list(_pending_patterns)
+                )
+                _pending_patterns.clear()
+
+    return _nlp
+class LazyNLP:
+    """Callable proxy that preserves the existing nlp() interface."""
+
+    def __call__(self, text):
+        return get_nlp_pipeline()(text)
+
+    def __getattr__(self, name):
+        return getattr(get_nlp_pipeline(), name)
+
+
+nlp = LazyNLP()
 
 def register_entity_patterns(patterns):
-    """
-    Register additional enterprise entities at runtime.
-
-    Example:
-    {"label": "TEAM", "pattern": "AI Development Team"}
-    """
+    """Register additional enterprise entities at runtime."""
 
     validate_patterns(patterns)
 
-    ruler = nlp.get_pipe("entity_ruler")
-    ruler.add_patterns(patterns)
+    with _nlp_lock:
+        if _nlp is None:
+            _pending_patterns.extend(patterns)
+        else:
+            _nlp.get_pipe("entity_ruler").add_patterns(patterns)
 
 
 def extract_entities(text: str) -> list:
@@ -94,7 +119,8 @@ def extract_entities(text: str) -> list:
     if not text or not text.strip():
         return []
 
-    doc = nlp(text)
+    pipeline = get_nlp_pipeline()
+    doc = pipeline(text)
 
     entities = []
 

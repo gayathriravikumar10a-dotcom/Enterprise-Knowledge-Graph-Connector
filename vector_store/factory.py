@@ -1,18 +1,17 @@
 
 import os
 
-from vector_store.chroma_store import ChromaVectorStore
-
 
 def create_vector_store(collection_name="enterprise_documents"):
     """Create the configured vector store.
 
-    Local development uses ChromaDB by default.
-    Cloud deployment can use Supabase pgvector.
+    Import only the selected backend to reduce unnecessary memory usage.
     """
     backend = os.getenv("STORAGE_BACKEND", "local").strip().lower()
 
     if backend == "local":
+        from vector_store.chroma_store import ChromaVectorStore
+
         return ChromaVectorStore(
             collection_name=collection_name
         )

@@ -1,0 +1,11 @@
+fastapi
+uvicorn
+python-multipart
+pymupdf
+python-docx
+python-dotenv
+spacy
+networkx
+neo4j
+psycopg[binary]
+supabase==2.34.3

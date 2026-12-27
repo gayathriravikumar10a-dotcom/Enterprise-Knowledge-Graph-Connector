@@ -15,7 +15,6 @@ from ingestion.supabase_document_manager import SupabaseDocumentManager
 from knowledge_graph.workflow import build_knowledge_graph_from_document
 from extraction.entity_extractor import release_nlp_pipeline
 from knowledge_graph.neo4j_store import Neo4jStore
-from vector_store.chroma_store import ChromaVectorStore
 from ingestion.pipeline import process_document
 from ingestion.document_manager import DocumentManager
 from ingestion.document_loader import (
@@ -24,6 +23,11 @@ from ingestion.document_loader import (
 )
 from vector_store.factory import create_vector_store
 from storage.supabase_storage import SupabaseStorage
+
+
+# Compatibility reference for existing tests.
+# ChromaDB is imported only when the local backend is used.
+ChromaVectorStore = None
 
 
 app = FastAPI(
@@ -39,6 +43,7 @@ RAW_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_EXTENSIONS = SUPPORTED_EXTENSIONS
 MAX_FILE_SIZE = DEFAULT_MAX_FILE_SIZE
+
 CATALOG_PATH = (
     PROJECT_ROOT
     / "data"
@@ -68,9 +73,17 @@ def get_document_manager():
 
 
 def get_vector_store(collection_name="enterprise_documents"):
+    global ChromaVectorStore
+
     backend = get_storage_backend()
 
     if backend == "local":
+        if ChromaVectorStore is None:
+            from vector_store.chroma_store import (
+                ChromaVectorStore as ChromaClass
+            )
+            ChromaVectorStore = ChromaClass
+
         return ChromaVectorStore(
             collection_name=collection_name
         )
@@ -97,6 +110,7 @@ def get_pipeline():
 
     if pipeline is None:
         from rag.rag_pipeline import EnterpriseRAGPipeline
+
         pipeline = EnterpriseRAGPipeline()
 
     return pipeline
@@ -247,13 +261,11 @@ async def upload_document(file: UploadFile = File(...)):
             )
 
         try:
-              workflow_result = build_knowledge_graph_from_document(
-                 str(file_path)
-              )
+            workflow_result = build_knowledge_graph_from_document(
+                str(file_path)
+            )
         finally:
-              release_nlp_pipeline()
-            
-        
+            release_nlp_pipeline()
 
         # Store the original file in the configured cloud bucket.
         file_storage = get_file_storage()
@@ -457,7 +469,6 @@ def delete_document(document_id: str):
 
         deleted_files = []
 
-        # Delete cloud object when cloud storage is configured.
         file_storage = get_file_storage()
 
         if file_storage is not None:
@@ -468,7 +479,6 @@ def delete_document(document_id: str):
                     file_storage.delete_file(object_path)
                     deleted_files.append(object_path)
                 except Exception:
-                    # Continue with other extensions.
                     continue
 
         else:
@@ -634,4 +644,3 @@ def shutdown():
             pipeline.close()
 
         pipeline = None
-

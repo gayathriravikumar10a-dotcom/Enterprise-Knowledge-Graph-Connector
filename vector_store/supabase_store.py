@@ -1,10 +1,13 @@
 
 import os
 import json
+import math
+import urllib.request
+import urllib.error
+
 import psycopg
 from pathlib import Path
 from dotenv import load_dotenv
-from sentence_transformers import SentenceTransformer
 from psycopg.types.json import Jsonb
 
 
@@ -17,7 +20,7 @@ class SupabaseVectorStore:
     def __init__(
         self,
         collection_name="enterprise_documents",
-        model_name="sentence-transformers/all-MiniLM-L6-v2"
+        model_name=None
     ):
         self.database_url = os.getenv("SUPABASE_DB_URL")
 
@@ -26,17 +29,135 @@ class SupabaseVectorStore:
                 "SUPABASE_DB_URL missing. Check your .env file."
             )
 
-        self.collection_name = collection_name
+        self.account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID")
+        self.api_token = os.getenv("CLOUDFLARE_API_TOKEN")
 
-        self.model_name = model_name
-        self._model = None
-    
+        if not self.account_id or not self.api_token:
+            raise ValueError(
+                "Cloudflare credentials missing. "
+                "Check CLOUDFLARE_ACCOUNT_ID and "
+                "CLOUDFLARE_API_TOKEN."
+            )
+
+        self.model_name = (
+            model_name
+            or os.getenv(
+                "CLOUDFLARE_EMBEDDING_MODEL",
+                "@cf/baai/bge-small-en-v1.5"
+            )
+        )
+
+        self.collection_name = collection_name
+        self.embedding_dimension = 384
+
+        self.api_url = (
+            "https://api.cloudflare.com/client/v4/accounts/"
+            f"{self.account_id}/ai/run/{self.model_name}"
+        )
+
     def _connect(self):
         return psycopg.connect(
             self.database_url,
             connect_timeout=15,
             sslmode="require"
         )
+
+    def _generate_embeddings(self, texts):
+        """Generate normalized embeddings using Cloudflare Workers AI."""
+
+        if not texts:
+            return []
+
+        all_embeddings = []
+
+        # Process smaller batches to limit memory usage.
+        batch_size = 32
+
+        for start in range(0, len(texts), batch_size):
+            batch = texts[start:start + batch_size]
+
+            payload = json.dumps({
+                "text": batch
+            }).encode("utf-8")
+
+            request = urllib.request.Request(
+                self.api_url,
+                data=payload,
+                headers={
+                    "Authorization": f"Bearer {self.api_token}",
+                    "Content-Type": "application/json"
+                },
+                method="POST"
+            )
+
+            try:
+                with urllib.request.urlopen(
+                    request,
+                    timeout=60
+                ) as response:
+                    result = json.loads(
+                        response.read().decode("utf-8")
+                    )
+
+            except urllib.error.HTTPError as error:
+                error_body = error.read().decode(
+                    "utf-8", errors="replace"
+                )
+                raise RuntimeError(
+                    f"Cloudflare embedding API error "
+                    f"({error.code}): {error_body}"
+                ) from error
+
+            except urllib.error.URLError as error:
+                raise RuntimeError(
+                    f"Could not connect to Cloudflare: {error.reason}"
+                ) from error
+
+            if not result.get("success"):
+                raise RuntimeError(
+                    "Cloudflare embedding request failed: "
+                    + str(result.get("errors", []))
+                )
+
+            vectors = result.get("result", {}).get("data", [])
+
+            if len(vectors) != len(batch):
+                raise RuntimeError(
+                    "Cloudflare returned an unexpected number "
+                    "of embeddings."
+                )
+
+            for vector in vectors:
+                if len(vector) != self.embedding_dimension:
+                    raise ValueError(
+                        "Unexpected embedding dimension: "
+                        f"{len(vector)}"
+                    )
+
+                values = [float(value) for value in vector]
+
+                if not all(math.isfinite(value) for value in values):
+                    raise ValueError(
+                        "Embedding contains invalid numeric values."
+                    )
+
+                # Normalize to unit length.
+                magnitude = math.sqrt(
+                    sum(value * value for value in values)
+                )
+
+                if magnitude == 0:
+                    raise ValueError(
+                        "Cloudflare returned a zero embedding."
+                    )
+
+                normalized = [
+                    value / magnitude for value in values
+                ]
+
+                all_embeddings.append(normalized)
+
+        return all_embeddings
 
     def _clean_metadata(self, metadata):
         return {
@@ -60,10 +181,7 @@ class SupabaseVectorStore:
         if any(not text.strip() for text in texts):
             raise ValueError("Document chunks cannot be empty.")
 
-        embeddings = self.model.encode(
-            texts,
-            normalize_embeddings=True
-        )
+        embeddings = self._generate_embeddings(texts)
 
         records = []
 
@@ -77,7 +195,9 @@ class SupabaseVectorStore:
             chunk_id = chunk.get("chunk_id")
 
             if not chunk_id:
-                raise ValueError("Every chunk must have a chunk_id.")
+                raise ValueError(
+                    "Every chunk must have a chunk_id."
+                )
 
             document_id = metadata.get("document_id")
 
@@ -92,16 +212,10 @@ class SupabaseVectorStore:
                 text,
                 Jsonb(metadata),
                 "[" + ",".join(
-                    str(float(value)) for value in embedding
+                    str(value) for value in embedding
                 ) + "]"
             ))
-        @property
-        def model(self):
-            """Load the embedding model only when embeddings are required."""
-            if self._model is None:
-               self._model = SentenceTransformer(self.model_name)
 
-            return self._model
         query = """
         INSERT INTO document_chunks (
             chunk_id,
@@ -133,13 +247,10 @@ class SupabaseVectorStore:
         if top_k < 1:
             raise ValueError("top_k must be at least 1.")
 
-        embedding = self.model.encode(
-            [query],
-            normalize_embeddings=True
-        )[0]
+        embedding = self._generate_embeddings([query])[0]
 
         vector_string = "[" + ",".join(
-            str(float(value)) for value in embedding
+            str(value) for value in embedding
         ) + "]"
 
         sql = """

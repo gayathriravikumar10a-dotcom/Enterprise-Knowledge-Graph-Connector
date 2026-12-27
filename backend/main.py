@@ -13,6 +13,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from ingestion.supabase_document_manager import SupabaseDocumentManager
 from knowledge_graph.workflow import build_knowledge_graph_from_document
+from extraction.entity_extractor import release_nlp_pipeline
 from knowledge_graph.neo4j_store import Neo4jStore
 from vector_store.chroma_store import ChromaVectorStore
 from ingestion.pipeline import process_document
@@ -245,9 +246,14 @@ async def upload_document(file: UploadFile = File(...)):
                 original_filename
             )
 
-        workflow_result = build_knowledge_graph_from_document(
-            str(file_path)
-        )
+        try:
+              workflow_result = build_knowledge_graph_from_document(
+                 str(file_path)
+              )
+        finally:
+              release_nlp_pipeline()
+            
+        
 
         # Store the original file in the configured cloud bucket.
         file_storage = get_file_storage()

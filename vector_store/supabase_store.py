@@ -28,8 +28,9 @@ class SupabaseVectorStore:
 
         self.collection_name = collection_name
 
-        self.model = SentenceTransformer(model_name)
-
+        self.model_name = model_name
+        self._model = None
+    
     def _connect(self):
         return psycopg.connect(
             self.database_url,
@@ -94,7 +95,13 @@ class SupabaseVectorStore:
                     str(float(value)) for value in embedding
                 ) + "]"
             ))
+        @property
+        def model(self):
+            """Load the embedding model only when embeddings are required."""
+            if self._model is None:
+               self._model = SentenceTransformer(self.model_name)
 
+            return self._model
         query = """
         INSERT INTO document_chunks (
             chunk_id,

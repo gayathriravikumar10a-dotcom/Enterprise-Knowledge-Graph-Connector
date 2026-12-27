@@ -1,4 +1,4 @@
-﻿
+﻿import gc
 import spacy
 from threading import Lock
 
@@ -133,3 +133,11 @@ def extract_entities(text: str) -> list:
         })
 
     return entities
+def release_nlp_pipeline():
+    """Release the shared spaCy pipeline after document extraction."""
+    global _nlp
+
+    with _nlp_lock:
+        _nlp = None
+
+    gc.collect()

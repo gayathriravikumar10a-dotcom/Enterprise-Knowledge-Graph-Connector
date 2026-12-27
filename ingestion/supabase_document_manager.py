@@ -28,9 +28,9 @@ class SupabaseDocumentManager:
 
     def _connect(self):
         return psycopg.connect(
-            self.database_url,
-            connect_timeout=15,
-            sslmode="require"
+           self.database_url,
+           row_factory=dict_row,
+           prepare_threshold=None
         )
 
     def ingest(self, file_path: str, **processing_options) -> dict:

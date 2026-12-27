@@ -1,4 +1,4 @@
-
+```python
 import os
 import json
 import math
@@ -59,7 +59,8 @@ class SupabaseVectorStore:
         return psycopg.connect(
             self.database_url,
             connect_timeout=15,
-            sslmode="require"
+            sslmode="require",
+            prepare_threshold=None
         )
 
     def _generate_embeddings(self, texts):
@@ -69,8 +70,6 @@ class SupabaseVectorStore:
             return []
 
         all_embeddings = []
-
-        # Process smaller batches to limit memory usage.
         batch_size = 32
 
         for start in range(0, len(texts), batch_size):
@@ -141,7 +140,6 @@ class SupabaseVectorStore:
                         "Embedding contains invalid numeric values."
                     )
 
-                # Normalize to unit length.
                 magnitude = math.sqrt(
                     sum(value * value for value in values)
                 )
@@ -182,7 +180,6 @@ class SupabaseVectorStore:
             raise ValueError("Document chunks cannot be empty.")
 
         embeddings = self._generate_embeddings(texts)
-
         records = []
 
         for chunk, text, embedding in zip(
@@ -270,7 +267,6 @@ class SupabaseVectorStore:
                     sql,
                     (vector_string, vector_string, top_k)
                 )
-
                 rows = cursor.fetchall()
 
         return [
@@ -342,3 +338,4 @@ class SupabaseVectorStore:
 
     def close(self):
         pass
+```

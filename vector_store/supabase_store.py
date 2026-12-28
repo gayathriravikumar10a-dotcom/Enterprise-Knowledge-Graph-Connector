@@ -1,16 +1,15 @@
-```python
+
 import os
 import json
 import math
 import urllib.request
 import urllib.error
-
 import psycopg
-from pathlib import Path
+from psycopg.rows import dict_row
 from dotenv import load_dotenv
 from psycopg.types.json import Jsonb
 
-
+from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
 
@@ -338,4 +337,3 @@ class SupabaseVectorStore:
 
     def close(self):
         pass
-```
